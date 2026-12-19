@@ -1,0 +1,29 @@
+name: Sync to Hugging Face Space
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  sync-to-hf:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (with Git LFS)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Install Git LFS and push to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "ERROR: Missing repository secret HF_TOKEN. Add it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          git lfs install
+          git lfs pull
+          git push --force "https://Mahiru1:${HF_TOKEN}@huggingface.co/spaces/Mahiru1/vietnamese-receipt-ocr" main
