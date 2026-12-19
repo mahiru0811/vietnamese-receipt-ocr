@@ -5,6 +5,14 @@ Phục vụ chung cả REST API (/api/*) và Giao diện Web tương tác (/) tr
 
 from __future__ import annotations
 
+try:
+    import spaces  # type: ignore  # Must be imported before CUDA/ONNXRuntime libs
+
+    _HAS_SPACES = True
+except ImportError:
+    spaces = None  # type: ignore
+    _HAS_SPACES = False
+
 import os
 import re
 import threading
@@ -22,18 +30,12 @@ from kie_extractor import extract_receipt_kie
 from ocr_engine import ReceiptOCREngine
 
 try:
-    import spaces  # type: ignore
+    import gradio as gr  # type: ignore
 
-    _HAS_SPACES = True
+    _HAS_GRADIO = True
 except ImportError:
-    spaces = None  # type: ignore
-    _HAS_SPACES = False
-
-
-def _gpu_decorator(duration: int = 60):
-    if _HAS_SPACES:
-        return spaces.GPU(duration=duration)
-    return lambda fn: fn
+    gr = None  # type: ignore
+    _HAS_GRADIO = False
 
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
@@ -56,14 +58,36 @@ def get_engine() -> ReceiptOCREngine:
     return _engine
 
 
-@_gpu_decorator(duration=60)
-def _run_ocr_bytes(data: bytes, filename: str) -> dict[str, Any]:
-    return get_engine().infer_bytes(data, filename)
+if _HAS_SPACES:
 
+    @spaces.GPU(duration=60)
+    def _run_ocr_bytes(data: bytes, filename: str) -> dict[str, Any]:
+        return get_engine().infer_bytes(data, filename)
 
-@_gpu_decorator(duration=60)
-def _run_ocr_path(sample_path_str: str) -> dict[str, Any]:
-    return get_engine().infer_path(Path(sample_path_str))
+    @spaces.GPU(duration=60)
+    def _run_ocr_path(sample_path_str: str) -> dict[str, Any]:
+        return get_engine().infer_path(Path(sample_path_str))
+
+    @spaces.GPU(duration=60)
+    def _gradio_ocr_file(image_path: str | None) -> tuple[str, dict[str, Any]]:
+        if not image_path:
+            return "", {}
+        res = get_engine().infer_path(Path(image_path))
+        return res.get("full_text", ""), res.get("kie", {})
+
+else:
+
+    def _run_ocr_bytes(data: bytes, filename: str) -> dict[str, Any]:
+        return get_engine().infer_bytes(data, filename)
+
+    def _run_ocr_path(sample_path_str: str) -> dict[str, Any]:
+        return get_engine().infer_path(Path(sample_path_str))
+
+    def _gradio_ocr_file(image_path: str | None) -> tuple[str, dict[str, Any]]:
+        if not image_path:
+            return "", {}
+        res = get_engine().infer_path(Path(image_path))
+        return res.get("full_text", ""), res.get("kie", {})
 
 
 def _natural_sort_key(p: Path) -> list[Any]:
@@ -196,6 +220,20 @@ class KieRecomputePayload(BaseModel):
 @app.post("/api/kie")
 async def recompute_kie(payload: KieRecomputePayload) -> dict[str, Any]:
     return {"kie": extract_receipt_kie(payload.rows, payload.items)}
+
+
+if _HAS_GRADIO:
+    with gr.Blocks(title="Vietnamese Receipt OCR (Gradio)") as demo:
+        gr.Markdown("### OCR Hóa đơn Tiếng Việt (PP-OCRv6_MEDIUM + CRNN v2)")
+        with gr.Row():
+            gr_img = gr.Image(type="filepath", label="Ảnh hóa đơn")
+            with gr.Column():
+                gr_txt = gr.Textbox(label="Văn bản nhận dạng", lines=12)
+                gr_kie = gr.JSON(label="Thông tin trích xuất (KIE)")
+        gr_btn = gr.Button("Nhận dạng hóa đơn", variant="primary")
+        gr_btn.click(fn=_gradio_ocr_file, inputs=gr_img, outputs=[gr_txt, gr_kie])
+
+    app = gr.mount_gradio_app(app, demo, path="/gradio")
 
 
 if __name__ == "__main__":
