@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCR Hóa đơn Tiếng Việt</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261218b" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- HEADER -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M7 3h10a2 2 0 0 1 2 2v16l-2.5-1.5L14 21l-2-1.5L10 21l-2.5-1.5L5 21V5a2 2 0 0 1 2-2z" />
+            <line x1="9" y1="8" x2="15" y2="8" />
+            <line x1="9" y1="12" x2="15" y2="12" />
+            <line x1="9" y1="16" x2="13" y2="16" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">OCR Hóa đơn Tiếng Việt</h1>
+          <p class="brand-subtitle">Nhận dạng văn bản và trích xuất thông tin hóa đơn</p>
+        </div>
+      </div>
+      <div class="engine-pill" id="engine-status" title="Trạng thái hệ thống">
+        <span class="status-dot"></span>
+        <span id="engine-status-text">Đang khởi động...</span>
+      </div>
+    </header>
+
+    <!-- INPUT & SAMPLES BAR -->
+    <section class="input-bar" aria-label="Tải ảnh hóa đơn">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Kéo thả hoặc chọn ảnh hóa đơn">
+        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,image/bmp" hidden />
+        <div class="dropzone-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+        </div>
+        <div class="dropzone-copy">
+          <div class="dropzone-headline">
+            <strong>Kéo thả ảnh hóa đơn</strong>, bấm để chọn file hoặc ấn <kbd>Ctrl</kbd>+<kbd>V</kbd> để dán
+          </div>
+          <div class="dropzone-hint">Hỗ trợ JPG, PNG, WEBP, BMP (tối đa 25 MB)</div>
+        </div>
+        <button type="button" class="btn btn-primary" id="choose-file-btn">Chọn ảnh</button>
+      </div>
+
+      <div class="samples-strip">
+        <div class="samples-label">Thử nhanh ảnh mẫu:</div>
+        <div class="samples-list" id="samples-list">
+          <!-- Render động từ /api/samples -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ERROR BANNER -->
+    <div class="error-banner hidden" id="error-banner" role="alert">
+      <span id="error-message"></span>
+      <button type="button" class="error-close" id="error-close-btn" aria-label="Đóng thông báo">&times;</button>
+    </div>
+
+    <!-- STATS CHIPS BAR (CHỈ 3 THÔNG SỐ GỌN THEO YÊU CẦU) -->
+    <section class="stats-bar hidden" id="stats-bar" aria-label="Thông số nhận dạng">
+      <div class="stat-chip">
+        <span class="stat-label">Số vùng chữ</span>
+        <strong class="stat-value" id="stat-boxes">0</strong>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Độ tự tin TB</span>
+        <strong class="stat-value stat-accent" id="stat-conf">0.0%</strong>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Thời gian xử lý</span>
+        <strong class="stat-value" id="stat-time">0.00s</strong>
+      </div>
+      <div class="stat-file" id="stat-filename"></div>
+    </section>
+
+    <!-- MAIN 2-COLUMN WORKSPACE -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: INTERACTIVE IMAGE VIEWER -->
+      <section class="panel viewer-panel" aria-label="Khung xem ảnh hóa đơn">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 class="panel-title">Ảnh hóa đơn</h2>
+          </div>
+          <div class="viewer-controls">
+            <button type="button" class="btn btn-ghost btn-icon" id="zoom-out-btn" title="Thu nhỏ (-)" disabled>
+              &minus;
+            </button>
+            <button type="button" class="btn btn-ghost zoom-readout" id="zoom-fit-btn" title="Căn vừa khung" disabled>
+              100%
+            </button>
+            <button type="button" class="btn btn-ghost btn-icon" id="zoom-in-btn" title="Phóng to (+)" disabled>
+              +
+            </button>
+            <span class="divider-v"></span>
+            <button type="button" class="btn btn-outline btn-sm active" id="toggle-boxes-btn" disabled>
+              Ẩn khung chữ
+            </button>
+          </div>
+        </div>
+
+        <div class="viewer-viewport" id="viewer-viewport">
+          <!-- Empty state -->
+          <div class="empty-state" id="viewer-empty">
+            <div class="empty-illustration" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="M21 15l-5-5L5 21" />
+              </svg>
+            </div>
+            <h3>Chưa có hóa đơn nào được chọn</h3>
+            <p>Tải ảnh hóa đơn lên, ấn <kbd>Ctrl</kbd>+<kbd>V</kbd>, hoặc bấm chọn <span id="empty-samples-count">1 trong các hóa đơn mẫu</span> phía trên để bắt đầu.</p>
+          </div>
+
+          <!-- Zoom / Pan Stage -->
+          <div class="viewer-stage hidden" id="viewer-stage">
+            <img id="receipt-img" alt="Ảnh hóa đơn" draggable="false" />
+            <svg id="overlay-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+
+          <!-- Loading Overlay -->
+          <div class="loading-overlay hidden" id="loading-overlay" aria-live="polite">
+            <div class="spinner"></div>
+            <div class="loading-title">Đang xử lý hóa đơn...</div>
+            <div class="loading-sub">
+              Vui lòng chờ trong giây lát (<span id="loading-timer">0.0s</span>)
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: 3-TAB RESULTS & EXPORT -->
+      <section class="panel results-panel" aria-label="Kết quả văn bản OCR">
+        <div class="panel-header tabs-header">
+          <div class="tabs-nav" role="tablist">
+            <button
+              type="button"
+              class="tab-btn active"
+              id="tab-btn-rows"
+              data-tab="rows"
+              role="tab"
+              aria-selected="true"
+            >
+              Văn bản ghép hàng
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              id="tab-btn-items"
+              data-tab="items"
+              role="tab"
+              aria-selected="false"
+            >
+              Chi tiết từng vùng chữ
+              <span class="tab-badge" id="items-count-badge">0</span>
+            </button>
+            <button
+              type="button"
+              class="tab-btn"
+              id="tab-btn-kie"
+              data-tab="kie"
+              role="tab"
+              aria-selected="false"
+            >
+              Thông tin hóa đơn
+              <span class="tab-warn-badge hidden" id="kie-warn-badge" title="Có chênh lệch số liệu">!</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Active Region Mini Bar (chỉ hiển thị ở Tab 1) -->
+        <div class="active-item-bar hidden" id="active-item-bar">
+          <span class="item-idx-badge" id="active-bar-id">#01</span>
+          <img class="active-bar-crop" id="active-bar-crop" alt="Ảnh cắt dòng đang chọn" />
+          <span class="active-bar-text" id="active-bar-text"></span>
+          <span class="conf-badge" id="active-bar-conf"></span>
+        </div>
+
+        <div class="results-body">
+          <!-- Empty state right -->
+          <div class="empty-state" id="results-empty">
+            <h3>Kết quả nhận dạng sẽ hiển thị tại đây</h3>
+            <p>Rê chuột hoặc bấm vào bất kỳ khung chữ nào trên ảnh để đối chiếu 2 chiều với từng dòng văn bản.</p>
+          </div>
+
+          <!-- TAB 1: RECONSTRUCTED ROWS -->
+          <div class="tab-pane hidden" id="tab-pane-rows" role="tabpanel">
+            <div class="editor-toolbar">
+              <span class="editor-hint">Có thể chỉnh sửa trực tiếp văn bản trước khi sao chép hoặc tải file</span>
+              <div class="editor-actions">
+                <button type="button" class="btn btn-ghost btn-sm hidden" id="reset-text-btn" title="Đồng bộ lại từ danh sách vùng chữ">
+                  Đồng bộ lại từ vùng chữ
+                </button>
+                <button type="button" class="btn btn-secondary-blue btn-sm" id="copy-text-btn">
+                  Sao chép văn bản
+                </button>
+              </div>
+            </div>
+            <textarea
+              id="full-text-editor"
+              class="full-text-editor"
+              spellcheck="false"
+              placeholder="Văn bản hóa đơn ghép theo hàng ngang..."
+            ></textarea>
+          </div>
+
+          <!-- TAB 2: REGION DETAILS -->
+          <div class="tab-pane hidden" id="tab-pane-items" role="tabpanel">
+            <div class="items-filter-bar" id="items-filter-bar" role="group" aria-label="Lọc vùng chữ theo độ tự tin">
+              <div class="filter-segmented">
+                <button type="button" class="filter-pill active" data-filter="all" aria-pressed="true">
+                  <span>Tất cả</span>
+                  <span class="filter-count" id="filter-count-all">0</span>
+                </button>
+                <button type="button" class="filter-pill filter-pill-mid" data-filter="lt90" aria-pressed="false">
+                  <span class="filter-dot dot-mid" aria-hidden="true"></span>
+                  <span>Cần xem (&lt; 90%)</span>
+                  <span class="filter-count" id="filter-count-lt90">0</span>
+                </button>
+                <button type="button" class="filter-pill filter-pill-low" data-filter="lt75" aria-pressed="false">
+                  <span class="filter-dot dot-low" aria-hidden="true"></span>
+                  <span>Nghi ngờ (&lt; 75%)</span>
+                  <span class="filter-count" id="filter-count-lt75">0</span>
+                </button>
+              </div>
+              <span class="filter-summary" id="filter-summary"></span>
+            </div>
+            <div class="items-list" id="items-list">
+              <!-- Render danh sách vùng chữ [01..N] -->
+            </div>
+            <div class="items-filter-empty hidden" id="items-filter-empty">
+              <span class="filter-empty-icon" aria-hidden="true">✓</span>
+              <span>Không có vùng chữ nào dưới ngưỡng này.</span>
+            </div>
+          </div>
+
+          <!-- TAB 3: STRUCTURED KIE & ACCOUNTING CHECK -->
+          <div class="tab-pane hidden" id="tab-pane-kie" role="tabpanel">
+            <div class="kie-view" id="kie-view">
+              <!-- Render thông tin trích xuất & kiểm tra tổng tiền -->
+            </div>
+          </div>
+        </div>
+
+        <!-- EXPORT FOOTER -->
+        <footer class="export-bar">
+          <span class="export-label">Xuất kết quả:</span>
+          <div class="export-buttons">
+            <button type="button" class="btn btn-outline btn-sm" id="export-txt-btn" disabled>
+              Tải .TXT
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="export-csv-btn" disabled>
+              Tải Excel .CSV
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="export-json-btn" disabled>
+              Tải .JSON
+            </button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- TOAST -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js?v=20261218b"></script>
+</body>
+</html>
