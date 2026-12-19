@@ -2036,9 +2036,18 @@ class ReceiptOCREngine:
             sess_opts.intra_op_num_threads = self.cpu_threads
             sess_opts.inter_op_num_threads = 1
 
-        self.crnn_sess = ort.InferenceSession(
-            str(self.crnn_onnx_path), sess_options=sess_opts, providers=self.ort_providers
-        )
+        try:
+            self.crnn_sess = ort.InferenceSession(
+                str(self.crnn_onnx_path), sess_options=sess_opts, providers=self.ort_providers
+            )
+        except Exception:
+            self.ort_providers = ["CPUExecutionProvider"]
+            self.use_cuda = False
+            sess_opts.intra_op_num_threads = self.cpu_threads
+            sess_opts.inter_op_num_threads = 1
+            self.crnn_sess = ort.InferenceSession(
+                str(self.crnn_onnx_path), sess_options=sess_opts, providers=self.ort_providers
+            )
         self.crnn_input_name = self.crnn_sess.get_inputs()[0].name
 
         meta_raw = json.loads(self.crnn_meta_path.read_text(encoding="utf-8"))

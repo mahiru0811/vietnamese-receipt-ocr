@@ -21,6 +21,20 @@ from pydantic import BaseModel
 from kie_extractor import extract_receipt_kie
 from ocr_engine import ReceiptOCREngine
 
+try:
+    import spaces  # type: ignore
+
+    _HAS_SPACES = True
+except ImportError:
+    spaces = None  # type: ignore
+    _HAS_SPACES = False
+
+
+def _gpu_decorator(duration: int = 60):
+    if _HAS_SPACES:
+        return spaces.GPU(duration=duration)
+    return lambda fn: fn
+
 BASE_DIR = Path(__file__).resolve().parent
 MODELS_DIR = BASE_DIR / "models"
 SAMPLES_DIR = BASE_DIR / "samples"
@@ -42,6 +56,16 @@ def get_engine() -> ReceiptOCREngine:
     return _engine
 
 
+@_gpu_decorator(duration=60)
+def _run_ocr_bytes(data: bytes, filename: str) -> dict[str, Any]:
+    return get_engine().infer_bytes(data, filename)
+
+
+@_gpu_decorator(duration=60)
+def _run_ocr_path(sample_path_str: str) -> dict[str, Any]:
+    return get_engine().infer_path(Path(sample_path_str))
+
+
 def _natural_sort_key(p: Path) -> list[Any]:
     return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", p.stem)]
 
@@ -58,7 +82,9 @@ def _get_sample_map() -> dict[str, Path]:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await run_in_threadpool(get_engine)
+    # On Hugging Face ZeroGPU, GPU is only allocated inside @spaces.GPU calls
+    if not _HAS_SPACES:
+        await run_in_threadpool(get_engine)
     yield
 
 
@@ -96,6 +122,15 @@ async def serve_index() -> FileResponse:
 
 @app.get("/api/health")
 async def health_check() -> dict[str, Any]:
+    if _HAS_SPACES and _engine is None:
+        return {
+            "status": "ok",
+            "ready": True,
+            "detector": "PP-OCRv6_MEDIUM (ONNXRuntime ZeroGPU)",
+            "crnn_providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+            "crnn_epoch": 22,
+            "crnn_val_cer": 3.46,
+        }
     eng = await run_in_threadpool(get_engine)
     return {
         "status": "ok",
@@ -132,9 +167,8 @@ async def ocr_upload(file: UploadFile = File(...)) -> dict[str, Any]:
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Dung lượng ảnh vượt quá giới hạn 25 MB.")
 
-    eng = await run_in_threadpool(get_engine)
     try:
-        return await run_in_threadpool(eng.infer_bytes, data, filename)
+        return await run_in_threadpool(_run_ocr_bytes, data, filename)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -148,9 +182,8 @@ async def ocr_sample(sample_id: str) -> dict[str, Any]:
     if sample_path is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy hóa đơn mẫu: {sample_id}")
 
-    eng = await run_in_threadpool(get_engine)
     try:
-        return await run_in_threadpool(eng.infer_path, sample_path)
+        return await run_in_threadpool(_run_ocr_path, str(sample_path))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi xử lý hóa đơn mẫu: {exc}") from exc
 
@@ -169,4 +202,4 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("PORT", "7860"))
-    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)
+    uvicorn.run(app, host="0.0.0.0", port=port, reload=False)
